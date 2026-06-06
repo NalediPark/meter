@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>거리측정앱</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main class="container">
+    <h1>거리측정앱</h1>
+
+    <form id="routeForm" onsubmit="return false;">
+      <label>출발지
+        <input id="origin" placeholder="출발지 입력" autocomplete="off">
+        <div id="originList" class="suggestions"></div>
+      </label>
+
+      <label>도착지
+        <input id="destination" placeholder="도착지 입력" autocomplete="off">
+        <div id="destList" class="suggestions"></div>
+      </label>
+
+      <div class="actions">
+        <button id="calcBtn" type="button">거리 계산</button>
+      </div>
+    </form>
+
+    <section id="result" class="hidden">
+      <p>총 거리: <strong id="distanceText"></strong></p>
+      <p><a id="mapLink" href="#">지도에서 보기</a></p>
+    </section>
+
+    <p class="hint">검색은 OpenStreetMap Nominatim API로 수행됩니다. <small>email 파라미터를 설정하세요 (코드 내 주석참조).</small></p>
+  </main>
+
+  <script>
+  // 기본 설정: Nominatim에 전달할 이메일을 여기에 적으세요 (정책 준수)
+  const NOMINATIM_EMAIL = 'your-email@example.com'; // <-- 실제 이메일로 변경하세요
+
+  function createSuggestionItem(item){
+    const el = document.createElement('div');
+    el.className = 'suggestion';
+    el.textContent = item.display_name;
+    el.dataset.lat = item.lat;
+    el.dataset.lon = item.lon;
+    el.dataset.name = item.display_name;
+    return el;
+  }
+
+  async function nominatimSearch(q){
+    if(!q) return [];
+    const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&q=${encodeURIComponent(q)}&limit=6&addressdetails=1&email=${encodeURIComponent(NOMINATIM_EMAIL)}`;
+    const res = await fetch(url, {cache: 'no-store'});
+    if(!res.ok) return [];
+    return res.json();
+  }
+
+  function attachAutocomplete(inputEl, listEl){
+    let currentItems = [];
+    let debounce;
+    inputEl.addEventListener('input', async ()=>{
+      clearTimeout(debounce);
+      debounce = setTimeout(async ()=>{
+        const q = inputEl.value.trim();
+        if(!q){ listEl.innerHTML=''; return; }
+        const items = await nominatimSearch(q);
+        currentItems = items;
+        listEl.innerHTML = '';
+        items.forEach(it=>{
+          const el = createSuggestionItem(it);
+          el.addEventListener('click', ()=>{
+            inputEl.value = it.display_name;
+            inputEl.dataset.lat = it.lat;
+            inputEl.dataset.lon = it.lon;
+            inputEl.dataset.name = it.display_name;
+            listEl.innerHTML = '';
+          });
+          listEl.appendChild(el);
+        });
+      }, 300);
+    });
+    document.addEventListener('click', (e)=>{ if(!listEl.contains(e.target) && e.target !== inputEl) listEl.innerHTML=''; });
+  }
+
+  function toNumber(v){ return typeof v === 'string' ? parseFloat(v) : v; }
+
+  function haversine(lat1, lon1, lat2, lon2){
+    const toRad = d => d * Math.PI / 180;
+    const R = 6371; // km
+    const dLat = toRad(lat2-lat1);
+    const dLon = toRad(lon2-lon1);
+    const a = Math.sin(dLat/2)**2 + Math.cos(toRad(lat1))*Math.cos(toRad(lat2)) * Math.sin(dLon/2)**2;
+    const c = 2*Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+    return R*c;
+  }
+
+  async function geocodeIfNeeded(inputEl){
+    if(inputEl.dataset.lat && inputEl.dataset.lon) return {lat: toNumber(inputEl.dataset.lat), lon: toNumber(inputEl.dataset.lon), name: inputEl.value};
+    const q = inputEl.value.trim();
+    if(!q) return null;
+    const items = await nominatimSearch(q);
+    if(items && items.length>0){
+      const it = items[0];
+      inputEl.dataset.lat = it.lat; inputEl.dataset.lon = it.lon; inputEl.dataset.name = it.display_name;
+      return {lat: toNumber(it.lat), lon: toNumber(it.lon), name: it.display_name};
+    }
+    return null;
+  }
+
+  document.addEventListener('DOMContentLoaded', ()=>{
+    const origin = document.getElementById('origin');
+    const destination = document.getElementById('destination');
+    const originList = document.getElementById('originList');
+    const destList = document.getElementById('destList');
+    const calcBtn = document.getElementById('calcBtn');
+    const result = document.getElementById('result');
+    const distanceText = document.getElementById('distanceText');
+    const mapLink = document.getElementById('mapLink');
+
+    attachAutocomplete(origin, originList);
+    attachAutocomplete(destination, destList);
+
+    calcBtn.addEventListener('click', async ()=>{
+      result.classList.add('hidden');
+      const o = await geocodeIfNeeded(origin);
+      const d = await geocodeIfNeeded(destination);
+      if(!o || !d){
+        alert('출발지/도착지를 정확히 입력하세요. 검색 결과가 없으면 다른 명칭으로 시도하세요.');
+        return;
+      }
+      const km = haversine(o.lat, o.lon, d.lat, d.lon);
+      distanceText.textContent = km.toFixed(3) + ' km';
+      const link = `map.html?olat=${o.lat}&olon=${o.lon}&dlat=${d.lat}&dlon=${d.lon}&oname=${encodeURIComponent(o.name)}&dname=${encodeURIComponent(d.name)}`;
+      mapLink.href = link;
+      result.classList.remove('hidden');
+    });
+  });
+  </script>
+</body>
+</html>
